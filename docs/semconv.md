@@ -144,7 +144,9 @@ semconv RPC histograms (`rpc.server.call.duration`, `rpc.client.call.duration`,
 unit `s`) that applications record.
 The two body-size histograms are in bytes and keep the boundaries their
 instrumentation gives them: their view sets no aggregation, so
-`WithHistogramBuckets` does not reshape them.
+`WithHistogramBuckets` does not reshape them. A per-instrument
+`WithInstrumentHistogramBuckets` override still applies to them (ADR 0002 §9),
+with boundaries in bytes.
 
 ### Attributes
 
