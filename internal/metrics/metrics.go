@@ -396,7 +396,8 @@ func InitMeter(ctx context.Context, cfg Config) (*sdkmetric.MeterProvider, Close
 }
 
 // defaultViews returns the views the SDK installs unless
-// Config.DisableDefaultViews is set: the HTTP server attribute allow-list and
+// Config.DisableDefaultViews is set: the HTTP server and client attribute
+// allow-lists, the error.type filter on the server body-size histograms, and
 // the per-collection cardinality caps. Reserved-key filtering is layered on
 // top by guardReservedKeys on the Prometheus path, not here.
 func defaultViews(cfg Config) []sdkmetric.View {
@@ -439,7 +440,30 @@ func defaultViews(cfg Config) []sdkmetric.View {
 				ExemplarReservoirProviderSelector: dropFilteredAttrsExemplarSelector,
 			},
 		),
+		bodySizeView("http.server.request.body.size"),
+		bodySizeView("http.server.response.body.size"),
 	}
+}
+
+// bodySizeView keeps error.type off one of the HTTP server body-size
+// histograms and leaves the rest of its stream as the instrument defines it.
+//
+// otelgin v0.72.0 began recording error.type on these instruments, set from
+// the type of the first c.Errors entry (or of the request context's error on
+// a client disconnect). Its values are Go error type names, one series per
+// type a service pushes, which is the cardinality ADR 0010 §2 keeps gin error
+// classes off metric labels for. http.server.request.duration drops it
+// through its allow-list; these two had no view, so without this one the
+// label reached the exporters. Only that key is denied, so the labels the
+// instruments exported before the upgrade are unchanged.
+func bodySizeView(name string) sdkmetric.View {
+	return sdkmetric.NewView(
+		sdkmetric.Instrument{Name: name},
+		sdkmetric.Stream{
+			AttributeFilter:                   attribute.NewDenyKeysFilter(semconv.ErrorTypeKey),
+			ExemplarReservoirProviderSelector: dropFilteredAttrsExemplarSelector,
+		},
+	)
 }
 
 // runtimeStart is a seam over runtime.Start so tests can exercise the

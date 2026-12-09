@@ -62,6 +62,7 @@ third-party constructor. The functions that set one are:
 | `go.opentelemetry.io/otel` | `otel.SetTracerProvider` | the tracer provider |
 | `go.opentelemetry.io/otel` | `otel.SetTextMapPropagator` | the propagator |
 | `go.opentelemetry.io/otel` | `otel.SetMeterProvider` | the meter provider |
+| `go.opentelemetry.io/otel` | `otel.SetLoggerProvider` | the logger provider |
 | `go.opentelemetry.io/otel` | `otel.SetErrorHandler` | the handler for OpenTelemetry's internal errors |
 | `go.opentelemetry.io/otel` | `otel.SetLogger` | the logger for OpenTelemetry's internal messages |
 | `go.opentelemetry.io/otel/log/global` | `global.SetLoggerProvider` | the logger provider |
@@ -109,6 +110,17 @@ The root `examples/` directory was in the gate's scope until this amendment.
 No example set a global, so nothing changes for the existing ones; it is
 exempt now because gating `otel.SetErrorHandler` and `otel.SetLogger` would
 otherwise reject the wiring the README recommends to applications.
+
+**Amendment (2026-12-09).** OpenTelemetry Go v1.47.0 added `SetLoggerProvider`,
+`GetLoggerProvider` and `Logger` to the root `go.opentelemetry.io/otel` package
+and deprecated `go.opentelemetry.io/otel/log/global` in their favour. Both
+setters replace the same logger provider, so the table lists both and the gate
+rejects both; before this amendment a call to `otel.SetLoggerProvider` resolved
+to no gated entry and passed. The modules pinned by the v1.47.0 upgrade,
+including `mongo-driver/v2` v2.9.1, were searched for a `SetLoggerProvider`
+call in non-test, non-example code; the only hits are the two declarations and
+the internal global they delegate to. The 2026-11-15 note that the root package
+has no `SetLoggerProvider` describes v1.46.0 and earlier.
 
 ---
 
@@ -198,7 +210,8 @@ in the same PR as the version change.
 > Reviewer confirms: no new call path causes a function in the
 > [Decision](#decision) table (`otel.SetTracerProvider`,
 > `otel.SetTextMapPropagator`, `otel.SetMeterProvider`,
-> `otel.SetErrorHandler`, `otel.SetLogger`, `global.SetLoggerProvider`) to
+> `otel.SetLoggerProvider`, `otel.SetErrorHandler`, `otel.SetLogger`,
+> `global.SetLoggerProvider`) to
 > execute, directly or through any imported dependency.
 
 > Reviewer confirms: new instrumentation packages are T2 by default, or their

@@ -274,8 +274,9 @@ func otlpExporterEnvChecks(cfg *Config) []otlpEnvCheck {
 // otel.Handle the strconv error, value included. On the OTLP metrics push
 // path: OTEL_METRIC_EXPORT_INTERVAL and OTEL_METRIC_EXPORT_TIMEOUT,
 // verbatim positive integers (the reader echoes a non-positive one too).
-// OTEL_METRICS_EXEMPLAR_FILTER and OTEL_GO_X_METRIC_EXPORT_BATCH_SIZE are
-// ignored silently by the SDK when unrecognised and are not checked.
+// OTEL_METRICS_EXEMPLAR_FILTER is ignored silently by the SDK when
+// unrecognised and is not checked. (OTEL_GO_X_METRIC_EXPORT_BATCH_SIZE, which
+// it ignored the same way, is not read at all since sdk/metric v1.47.0.)
 func sdkEnvChecks(cfg *Config) []otlpEnvCheck {
 	var checks []otlpEnvCheck
 	integer := func(name string) otlpEnvCheck {

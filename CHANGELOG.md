@@ -37,8 +37,16 @@ adopters can plan their upgrades.
 Nothing changes for a service that passes `obs.TracerProvider()`,
 `obs.MeterProvider()` and `obs.Propagator`.
 
+- **OpenTelemetry v1.47** (see Security) changes little output: a gin
+  server span whose client disconnected now carries `error.type`. Metric
+  label sets are unchanged.
+
 ### Changed
 
+- ADR 0003 gate (`make adr-check`): it now also rejects
+  `otel.SetLoggerProvider`, which OpenTelemetry Go v1.47.0 added to the root
+  package beside the deprecated `log/global.SetLoggerProvider`. A call to it
+  in SDK code resolved to no gated entry and passed. No SDK code calls it.
 - **Breaking** — `minio`: `New` rejects a nil tracer provider or meter
   provider instead of substituting a no-op, matching `redis.Wrap`,
   `cassandra.NewSession` and `elasticsearch.NewClient`. A nil propagator stays
@@ -89,6 +97,35 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
 
 ### Security
 
+- Bump OpenTelemetry Go to v1.47.0 (contrib v0.72.0, otelslog v0.21.0,
+  Prometheus exporter v0.69.0, OTLP log exporter v0.23.0) for GO-2026-6975
+  (memory allocation amplification in W3C baggage parsing,
+  `go.opentelemetry.io/otel` before v1.47.0) and GO-2026-6974 (the attribute
+  value length limit could be bypassed with U+FFFD runes; `otel/sdk`,
+  `otel/trace` and `otel/sdk/log` before v1.47.0). The logs API and SDK
+  (`otel/log`, `otel/sdk/log`) are stable from this release and move from
+  v0.22.0 to v1.47.0; nothing in the SDK's API changes.
+
+  Held back so the metric output stays as it was: otelgin v0.72.0 also
+  records `error.type` on its three server metrics. The request-duration
+  allow-list already dropped it; new default views drop that key, and only
+  that key, from `http.server.request.body.size` and
+  `http.server.response.body.size`, where it would add one series per Go
+  error type a service pushes (ADR 0010, 2026-12-09 note). With
+  `WithDisableDefaultViews()` the label is exported. Upstream changes that
+  reach the output:
+  - `gin` (otelgin v0.72.0): a server span whose client disconnects before
+    the handler pushes an error, already marked Error, now also carries
+    `error.type` from the request context's error (`*errors.errorString`
+    for `context.Canceled`, for example).
+  - Span and log attribute values that nest slices or maps are limited to a
+    depth of 64 by default (`sdk/trace`, `sdk/log`), and the slog bridge
+    replaces a value nested deeper than 100 levels with
+    `<max-depth-exceeded>` on the OTLP copy.
+  - `OTEL_GO_X_METRIC_EXPORT_BATCH_SIZE` is no longer read.
+  - Transitive bumps the new versions require, including
+    `go.mongodb.org/mongo-driver/v2` v2.8.1 → v2.9.1 (required by otelgin
+    v0.72.0) and `prometheus/common` v0.70.1 → v0.72.0.
 - Signature Version 4 presigned URLs are now redacted. The SDK replaced the
   values of the four query parameters semconv v1.39.0 names for `url.full`
   (`AWSAccessKeyId`, `Signature`, `sig`, `X-Goog-Signature`); its two AWS keys

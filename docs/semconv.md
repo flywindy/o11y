@@ -133,6 +133,8 @@ needs; the other two add only label bloat.
 | Name | Kind | Unit | Description |
 |---|---|---|---|
 | `http.server.request.duration` | Float64Histogram | `s` | Duration of HTTP server requests. `_count` doubles as traffic + error counter; no separate counter emitted. |
+| `http.server.request.body.size` | Int64Histogram | `By` | Request body size, recorded by otelhttp and otelgin. No label allow-list: the instrument's own attributes are exported (on otelgin v0.72.0 that includes `server.address`, `url.scheme` and `network.protocol.*`) except `error.type`, which the SDK's default view drops. |
+| `http.server.response.body.size` | Int64Histogram | `By` | Response body size; same attributes and the same view as `http.server.request.body.size`. |
 
 Histogram boundaries use the SDK's configured latency buckets
 (`WithHistogramBuckets`), which default to
@@ -145,10 +147,10 @@ unit `s`) that applications record.
 
 | Key | Type | Notes |
 |---|---|---|
-| `http.request.method` | string | e.g. `GET`, `POST`. A method outside the standard set is recorded as `_OTHER` (otelhttp / otelgin v0.71.0; v0.68.0 recorded `GET`), with the raw value in `http.request.method_original` on the span. |
+| `http.request.method` | string | e.g. `GET`, `POST`. A method outside the standard set is recorded as `_OTHER` (otelhttp / otelgin v0.71.0 and later; v0.68.0 recorded `GET`), with the raw value in `http.request.method_original` on the span. |
 | `http.route` | string | Normalized route template (e.g. `/users/:id`), never the raw URL path. Export cardinality is capped via `WithMaxUniqueRoutes` (default 1000); ordinary overflow collapses to `"other"`, while SDK aggregation overflow uses `otel.metric.overflow=true`. |
 | `http.response.status_code` | int | Must be `attribute.Int`, not `attribute.String`. |
-| `error.type` | string | gin server **spans** with `c.Errors` only, set by `otelgin` v0.71.0 (see Gin Error Events below and Deviations). Not on the metric: `otelgin` v0.71.0 does not record it there, and the SDK's default HTTP view allow-lists that metric's labels. |
+| `error.type` | string | Set by `otelgin` v0.72.0 on gin server spans when `c.Errors` is non-empty, or when the client disconnected mid-request and the handler pushed no error (see Gin Error Events below and Deviations). `otelgin` v0.72.0 records the same value on its three server metrics, which v0.71.0 did not; the SDK's default views keep it off all three (the allow-list on `http.server.request.duration`, a deny filter on the two body-size histograms), so it is a span attribute only in what the SDK exports. |
 | `otel.metric.overflow` | bool | Emitted by the OTel SDK when the aggregation cardinality limit is reached. This is an SDK safety valve, not a semconv HTTP label. |
 
 ### Gin Error Events (package `github.com/flywindy/o11y/gin`)
@@ -156,13 +158,14 @@ unit `s`) that applications record.
 The canonical `o11ygin.Middleware` chain records each entry of
 `gin.Context.Errors` as one `exception` event (`span.RecordError`) carrying
 the key below, in `c.Errors` order. `otelgin` records no exception event of
-its own (v0.71.0); it sets the span status to Error with `c.Errors.String()`
+its own (v0.72.0); it sets the span status to Error with `c.Errors.String()`
 and sets `error.type` on the span — for a single entry, the value of semconv's `ErrorType` helper (`go.opentelemetry.io/otel/semconv/v1.43.0`, which `otelgin` imports; its godoc defines the value — `*errors.errorString` for an `errors.New` error); `_OTHER` for several. A request the
 chain's filter excludes (`WithFilter`, `WithSkipPaths`) gets no event.
 `o11ygin.ErrorRecorder`, used on its own without `Middleware`, records the
 same event and sets no `error.type`. `gin.error.type` is on the `exception`
 event, not on the span itself, and never on a metric; `error.type` from
-`otelgin` is on the span only, not on `http.server.request.duration`. See ADR
+`otelgin` is on the span; `otelgin` v0.72.0 also records it on its metrics,
+and the SDK's default views drop it there. See ADR
 0010's 2026-09-26 amendment and 2026-10-20 note.
 
 | Key | Type | Notes |
@@ -962,10 +965,10 @@ Data Model attributes automatically.
 | `minio.error.kind`, `minio.client.operation.duration` | `minio` wrapper | MinIO-specific bounded SRE classification (span-only) and per-operation duration histogram. No stable OTel object-store metric exists, so the instrument name stays package-local; standard `error.type` is co-emitted on spans and as the metric failure label. |
 | Legacy ES keys (`db.system`, `db.operation`, `db.statement`, `db.elasticsearch.*`) | `go-elasticsearch/v8` first-party instrumentation | The pinned `elastic-transport-go/v8 v8.8.0` predates DB semconv stabilization and emits these deprecated spellings on its own span. A T2 facade has no seam to rewrite them, so the drift is accepted and documented (ADR 0020 §4, option (a)) rather than normalized via a span processor. A compatibility test pins the exact emitted keys; an upstream fix is inherited for free. The SDK-owned `db.client.operation.duration` (ADR 0027) is unaffected and uses the current keys. |
 | `gin.error.type` | `gin` wrapper | SDK-owned rendering of gin's own error classification, which no semconv key describes: v1.39.0 has no `gin.*` namespace, and `error.type` names the error's type rather than the framework's bind/render/private/public bitmask. Carried on the `exception` event only, never as a metric label, so it adds no cardinality. Retire it if gin's classification ever gains a semconv equivalent. |
-| `error.type` on gin server spans | `otelgin` v0.71.0, inherited through the `gin` facade | `otelgin` sets it whenever `gin.Context.Errors` is non-empty — on a 4xx too, where semconv's HTTP-server rule leaves it unset — to the first error's `ErrorType` (or `_OTHER` for several), where semconv would put the status code on a 5xx. The facade takes `otelgin`'s span as is rather than rewrite an upstream attribute; `otelgin` does not record it on the metric, and the SDK's default HTTP view allow-lists that metric's labels. Revisit if `otelgin` aligns with the semconv rule. |
+| `error.type` on gin server spans | `otelgin` v0.72.0, inherited through the `gin` facade | `otelgin` sets it whenever `gin.Context.Errors` is non-empty — on a 4xx too, where semconv's HTTP-server rule leaves it unset — to the first error's `ErrorType` (or `_OTHER` for several), where semconv would put the status code on a 5xx. The facade takes `otelgin`'s span as is rather than rewrite an upstream attribute. Since v0.72.0 `otelgin` records the same value on its server metrics; the SDK's default views drop it from all three, so the deviation stays on the span. Revisit if `otelgin` aligns with the semconv rule. |
 | `pyroscope.profile.id` | `github.com/grafana/otel-profiling-go` (`otelpyroscope` v0.5.1) | Upstream-owned span attribute the SDK inherits by wrapping its TracerProvider; the SDK neither sets nor rewrites it. semconv v1.39.0 has a `profile.*` namespace (`profile.frame.type`) but nothing that identifies a profile from a span, so there is no current key to normalize to. A T2-style wrapper has no seam to rename it without also breaking Grafana's trace-to-profile lookup, which keys on this exact name. |
 | `cassandra.query.attempts`, `cassandra.connection.attempts`, `cassandra.query.attempt` | `cassandra` wrapper | SDK-owned names for the client-side attempt/retry/speculative-execution signal, which server-side exporters cannot provide. semconv v1.39.0 defines no attempts metric or attribute; kept package-local (per ADR 0019 §7.B) so they are easy to retire/rename if semconv later standardizes one. |
-| `o11y.export.failures` | root package exporter wrappers | SDK-owned instrument name. semconv v1.39.0 describes SDK self-metrics for exporters (`otel.sdk.exporter.span.exported`, `otel.sdk.exporter.log.exported`, `otel.sdk.exporter.metric_data_point.exported`, status Development) that count exported *items* and carry `error.type` on failure. The pinned OTLP/HTTP exporters (otlptracehttp / otlpmetrichttp v1.46.0, otlploghttp v0.22.0) already emit them, but only behind the experimental `OTEL_GO_X_OBSERVABILITY=true` opt-in and only on the **global** MeterProvider (`otel.GetMeterProvider()`), which this SDK never sets (ADR 0003); an application that wires the global to `sdk.MeterProvider()` and enables the flag gets both families on the same provider, item-level next to batch-level, with no name overlap. This counter needs no opt-in and keeps a package-local name so the two can coexist. Its attribute is the semconv `otel.component.type`. Mitigation: retire once the exporters' self-metrics are on by default and stable, at which point the item-level metrics cover the same alert. |
+| `o11y.export.failures` | root package exporter wrappers | SDK-owned instrument name. semconv v1.39.0 describes SDK self-metrics for exporters (`otel.sdk.exporter.span.exported`, `otel.sdk.exporter.log.exported`, `otel.sdk.exporter.metric_data_point.exported`, status Development) that count exported *items* and carry `error.type` on failure. The pinned OTLP/HTTP exporters (otlptracehttp / otlpmetrichttp v1.47.0, otlploghttp v0.23.0) already emit them, but only behind the experimental `OTEL_GO_X_OBSERVABILITY=true` opt-in and only on the **global** MeterProvider (`otel.GetMeterProvider()`), which this SDK never sets (ADR 0003); an application that wires the global to `sdk.MeterProvider()` and enables the flag gets both families on the same provider, item-level next to batch-level, with no name overlap. This counter needs no opt-in and keeps a package-local name so the two can coexist. Its attribute is the semconv `otel.component.type`. Mitigation: retire once the exporters' self-metrics are on by default and stable, at which point the item-level metrics cover the same alert. |
 
 Any new deviation must list:
 

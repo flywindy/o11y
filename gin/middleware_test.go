@@ -80,7 +80,12 @@ func TestMiddleware_MatrixRow04_AbortWithError500(t *testing.T) {
 	assertSpanAttr(t, result.span, semconv.ErrorTypeKey, "*errors.errorString")
 	assertTypedErrorEvents(t, result.span, typedError{message: "database down", errorType: "private"})
 	assertMetricStatusCodes(t, result.metrics, "500")
-	assertMetricAttrMissing(t, result.metrics, semconv.ErrorTypeKey) // error.type is on the span only
+	// otelgin v0.72.0 records error.type on its metrics too. This env's
+	// allow-list view keeps it off http.server.request.duration; the raw
+	// body-size histograms show what otelgin records, which the SDK's own
+	// default views then drop (internal/metrics).
+	assertMetricAttrMissing(t, result.metrics, semconv.ErrorTypeKey)
+	assertBodySizeMetricsAttr(t, result.metrics, semconv.ErrorTypeKey, "*errors.errorString")
 }
 
 func TestMiddleware_MatrixRow05_MultipleErrorsThenAbort500(t *testing.T) {
@@ -508,4 +513,31 @@ func assertMetricAttr(t *testing.T, rm metricdata.ResourceMetrics, key attribute
 		}
 	}
 	t.Fatalf("missing metric attribute %s", key)
+}
+
+// assertBodySizeMetricsAttr checks that both of otelgin's body-size histograms
+// carry key with the value want on every data point. The test env installs no
+// view on them, so this is otelgin's own output, before the SDK's default
+// views (TestInitMeter_BodySizeViewsDropOnlyErrorType) apply.
+func assertBodySizeMetricsAttr(t *testing.T, rm metricdata.ResourceMetrics, key attribute.Key, want string) {
+	t.Helper()
+	seen := map[string]int{}
+	for _, scope := range rm.ScopeMetrics {
+		for _, metric := range scope.Metrics {
+			if metric.Name != "http.server.request.body.size" && metric.Name != "http.server.response.body.size" {
+				continue
+			}
+			histogram, ok := metric.Data.(metricdata.Histogram[int64])
+			require.True(t, ok, "%s is not an int64 histogram", metric.Name)
+			for _, point := range histogram.DataPoints {
+				seen[metric.Name]++
+				value, ok := point.Attributes.Value(key)
+				if assert.True(t, ok, "%s has no %s", metric.Name, key) {
+					assert.Equal(t, want, value.String(), metric.Name)
+				}
+			}
+		}
+	}
+	assert.NotZero(t, seen["http.server.request.body.size"], "no http.server.request.body.size data point")
+	assert.NotZero(t, seen["http.server.response.body.size"], "no http.server.response.body.size data point")
 }

@@ -56,7 +56,7 @@ fi
 ```
 
 Do not search the module cache by path pattern instead. The package sits under
-the module's versioned directory (`…/go.opentelemetry.io/otel@v1.46.0/semconv/v1.39.0/`),
+the module's versioned directory (`…/go.opentelemetry.io/otel@v1.47.0/semconv/v1.39.0/`),
 so a pattern such as `*otel/semconv/v1.39.0/*` matches nothing, `SRC` comes
 back empty, and the grep that follows fails on an empty file name — which
 reads like "no such key" when it means "no such file". An earlier version of
