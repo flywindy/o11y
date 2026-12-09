@@ -136,12 +136,15 @@ needs; the other two add only label bloat.
 | `http.server.request.body.size` | Int64Histogram | `By` | Request body size, recorded by otelhttp and otelgin. No label allow-list: the instrument's own attributes are exported (on otelgin v0.72.0 that includes `server.address`, `url.scheme` and `network.protocol.*`) except `error.type`, which the SDK's default view drops. |
 | `http.server.response.body.size` | Int64Histogram | `By` | Response body size; same attributes and the same view as `http.server.request.body.size`. |
 
-Histogram boundaries use the SDK's configured latency buckets
+The duration histogram's boundaries use the SDK's configured latency buckets
 (`WithHistogramBuckets`), which default to
 `[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]` seconds. The same
 option shapes the HTTP client and datastore histograms below, and the
 semconv RPC histograms (`rpc.server.call.duration`, `rpc.client.call.duration`,
 unit `s`) that applications record.
+The two body-size histograms are in bytes and keep the boundaries their
+instrumentation gives them: their view sets no aggregation, so
+`WithHistogramBuckets` does not reshape them.
 
 ### Attributes
 

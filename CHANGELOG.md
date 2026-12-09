@@ -38,8 +38,9 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
 `obs.MeterProvider()` and `obs.Propagator`.
 
 - **OpenTelemetry v1.47** (see Security) changes little output: a gin
-  server span whose client disconnected now carries `error.type`. Metric
-  label sets are unchanged.
+  server span whose client disconnected is now marked Error with
+  `error.type`, even when the response status is 2xx, so it counts in
+  span-error queries. Metric label sets are unchanged.
 
 ### Changed
 
@@ -114,10 +115,12 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
   error type a service pushes (ADR 0010, 2026-12-09 note). With
   `WithDisableDefaultViews()` the label is exported. Upstream changes that
   reach the output:
-  - `gin` (otelgin v0.72.0): a server span whose client disconnects before
-    the handler pushes an error, already marked Error, now also carries
-    `error.type` from the request context's error (`*errors.errorString`
-    for `context.Canceled`, for example).
+  - `gin` (otelgin v0.72.0): when the client disconnects and the handler
+    pushes no error, the server span's status is set to Error with the
+    request context's error as its description, and `error.type` is set from
+    that error (`*errors.errorString` for `context.Canceled`, for example).
+    v0.71.0 set the status from the response code alone, so such a span with
+    a 2xx response was Unset; it now counts in span-error queries.
   - Span and log attribute values that nest slices or maps are limited to a
     depth of 64 by default (`sdk/trace`, `sdk/log`), and the slog bridge
     replaces a value nested deeper than 100 levels with
