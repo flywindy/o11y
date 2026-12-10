@@ -51,7 +51,7 @@ func ErrorRecorder() ginframework.HandlerFunc {
 // chainErrors is the canonical chain's error handler. It runs inside otelgin,
 // directly after otelgin's own handler.
 //
-// otelgin v0.71.0, on unwind, sets the span status to Error with
+// otelgin v0.72.0, on unwind, sets the span status to Error with
 // c.Errors.String() and sets error.type from the errors — the error's type
 // for a single entry, _OTHER for several — but records no exception event,
 // and cannot add gin's bind/render/private/public classification. So this

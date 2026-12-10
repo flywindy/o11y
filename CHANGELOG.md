@@ -37,8 +37,29 @@ adopters can plan their upgrades.
 Nothing changes for a service that passes `obs.TracerProvider()`,
 `obs.MeterProvider()` and `obs.Propagator`.
 
+- **OpenTelemetry v1.47** (see Security) changes little output: a gin
+  server span whose client disconnected is now marked Error with
+  `error.type`, even when the response status is 2xx, so it counts in
+  span-error queries. Under the SDK's default views, server metric label
+  sets are unchanged unless `WithExtraHTTPServerAttributeKeys` lists
+  `error.type`: `otelgin` v0.72.0 records it on its server metrics, so
+  that key, absent with v0.71.0, now reaches
+  `http.server.request.duration`. With `WithDisableDefaultViews()` it
+  reaches all three server metrics. Separately, `otelhttp` v0.72.0 no
+  longer reads a Labeler stored with `otelhttp.ContextWithLabeler` (or
+  the one an `o11yhttp.NewServerHandler` request context carries) on
+  outbound requests: client metrics take attributes only from
+  `otelhttp.ContextWithClientLabeler`. A client call that inherited
+  labels from the server Labeler loses them until it switches; the
+  default client view keeps keys it allows, such as `http.route`, so
+  this applies with default views too.
+
 ### Changed
 
+- ADR 0003 gate (`make adr-check`): it now also rejects
+  `otel.SetLoggerProvider`, which OpenTelemetry Go v1.47.0 added to the root
+  package beside the deprecated `log/global.SetLoggerProvider`. A call to it
+  in SDK code resolved to no gated entry and passed. No SDK code calls it.
 - **Breaking** — `minio`: `New` rejects a nil tracer provider or meter
   provider instead of substituting a no-op, matching `redis.Wrap`,
   `cassandra.NewSession` and `elasticsearch.NewClient`. A nil propagator stays
@@ -97,6 +118,37 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
 
 ### Security
 
+- Bump OpenTelemetry Go to v1.47.0 (contrib v0.72.0, otelslog v0.21.0,
+  Prometheus exporter v0.69.0, OTLP log exporter v0.23.0) for GO-2026-6975
+  (memory allocation amplification in W3C baggage parsing,
+  `go.opentelemetry.io/otel` before v1.47.0) and GO-2026-6974 (the attribute
+  value length limit could be bypassed with U+FFFD runes; `otel/sdk`,
+  `otel/trace` and `otel/sdk/log` before v1.47.0). The logs API and SDK
+  (`otel/log`, `otel/sdk/log`) are stable from this release and move from
+  v0.22.0 to v1.47.0; nothing in the SDK's API changes.
+
+  Held back so the metric output stays as it was: otelgin v0.72.0 also
+  records `error.type` on its three server metrics. The request-duration
+  allow-list already dropped it; new default views drop that key, and only
+  that key, from `http.server.request.body.size` and
+  `http.server.response.body.size`, where it would add one series per Go
+  error type a service pushes (ADR 0010, 2026-12-09 note). With
+  `WithDisableDefaultViews()` the label is exported. Upstream changes that
+  reach the output:
+  - `gin` (otelgin v0.72.0): when the client disconnects and the handler
+    pushes no error, the server span's status is set to Error with the
+    request context's error as its description, and `error.type` is set from
+    that error (`*errors.errorString` for `context.Canceled`, for example).
+    v0.71.0 set the status from the response code alone, so such a span with
+    a 2xx response was Unset; it now counts in span-error queries.
+  - Span and log attribute values that nest slices or maps are limited to a
+    depth of 64 by default (`sdk/trace`, `sdk/log`), and the slog bridge
+    replaces a value nested deeper than 100 levels with
+    `<max-depth-exceeded>` on the OTLP copy.
+  - `OTEL_GO_X_METRIC_EXPORT_BATCH_SIZE` is no longer read.
+  - Transitive bumps the new versions require, including
+    `go.mongodb.org/mongo-driver/v2` v2.8.1 → v2.9.1 (required by otelgin
+    v0.72.0) and `prometheus/common` v0.70.1 → v0.72.0.
 - Signature Version 4 presigned URLs are now redacted. The SDK replaced the
   values of the four query parameters semconv v1.39.0 names for `url.full`
   (`AWSAccessKeyId`, `Signature`, `sig`, `X-Goog-Signature`); its two AWS keys
