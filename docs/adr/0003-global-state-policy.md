@@ -62,6 +62,7 @@ third-party constructor. The functions that set one are:
 | `go.opentelemetry.io/otel` | `otel.SetTracerProvider` | the tracer provider |
 | `go.opentelemetry.io/otel` | `otel.SetTextMapPropagator` | the propagator |
 | `go.opentelemetry.io/otel` | `otel.SetMeterProvider` | the meter provider |
+| `go.opentelemetry.io/otel` | `otel.SetLoggerProvider` | the logger provider |
 | `go.opentelemetry.io/otel` | `otel.SetErrorHandler` | the handler for OpenTelemetry's internal errors |
 | `go.opentelemetry.io/otel` | `otel.SetLogger` | the logger for OpenTelemetry's internal messages |
 | `go.opentelemetry.io/otel/log/global` | `global.SetLoggerProvider` | the logger provider |
@@ -109,6 +110,21 @@ The root `examples/` directory was in the gate's scope until this amendment.
 No example set a global, so nothing changes for the existing ones; it is
 exempt now because gating `otel.SetErrorHandler` and `otel.SetLogger` would
 otherwise reject the wiring the README recommends to applications.
+
+**Amendment (2026-12-09).** OpenTelemetry Go v1.47.0 added `SetLoggerProvider`,
+`GetLoggerProvider` and `Logger` to the root `go.opentelemetry.io/otel` package
+and deprecated `go.opentelemetry.io/otel/log/global` in their favour. Both
+setters replace the same logger provider, so the table lists both and the gate
+rejects both; before this amendment a call to `otel.SetLoggerProvider` resolved
+to no gated entry and passed. The modules pinned by the v1.47.0 upgrade,
+including `mongo-driver/v2` v2.9.1, were searched for a `SetLoggerProvider`
+call in non-test, non-example code; the only hits are the two declarations and
+the internal global they delegate to. The 2026-11-15 note that the root package
+has no `SetLoggerProvider` describes v1.46.0 and earlier. `runtime`, `otelhttp`
+and `otelgin` v0.72.0 were checked the same way for the approved-integrations
+table: none calls any function in the table, and each reads
+`otel.GetTracerProvider` / `GetMeterProvider` / `GetTextMapPropagator` only as
+the default for an option the facade always supplies, as v0.71.0 did.
 
 ---
 
@@ -179,11 +195,11 @@ Before introducing any `github.com/<vendor>/otel-<thing>` library, verify:
 | `akira-core/instrumentation-go/otel-nats` | v0.9.1 | ⚠️ conditional | Reads OTel provider globals only as fallbacks and never sets them; the facade always supplies `WithTracerProvider` / `WithPropagators`. When `OTEL_INSTRUMENTATION_GO_FLAGS_ENDPOINT` is explicitly configured, however, upstream may install a named provider in the process-global OpenFeature registry and start its relay poller. o11y does not set that variable, so the default integration path remains free of global mutation. Applications opting into the relay own that exception; an application-managed provider must be registered before constructing wrappers. | See ADR 0004 (2026-08-10 and 2026-08-12 amendments) |
 | `akira-core/instrumentation-go/otel-flags` | v0.2.0 | ⚠️ conditional | Does not import or mutate OTel globals. With no endpoint and no provider bound to its named domain, it writes no OpenFeature state. `SetNamedProvider` or the endpoint-driven auto-install writes only the `otel-instrumentation-go` named provider slot; it never calls the default-provider, global-evaluation-context, hook, or shutdown setters. The endpoint path starts a relay poller for which o11y has no shutdown handle. | Transitive through `otel-nats` v0.9.1; see ADR 0004 (2026-08-10 amendment) |
 | `go.opentelemetry.io/contrib/instrumentation/go.mongodb.org/mongo-driver/v2/mongo/otelmongo` | v0.0.0-20260622212340-49857026d46e | ✅ | Reads globals as fallback only; never sets. Safe when `WithTracerProvider` and `WithMeterProvider` are supplied explicitly. Emits semconv-compatible MongoDB command spans and operation metrics; source imports semconv v1.41.0, with the emitted keys documented in `docs/semconv.md`. | See ADR 0014 and ADR 0021 |
-| `go.opentelemetry.io/contrib/instrumentation/runtime` | v0.71.0 | ✅ | Runtime metrics are started with an explicit MeterProvider; `otel.GetMeterProvider()` is read only as the unset-option default. No OTel provider globals are set. | Used by `internal/metrics` |
-| `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | v0.71.0 | ✅ | Reads globals as fallback only; safe when `WithTracerProvider`, `WithMeterProvider`, and `WithPropagators` are supplied. | See ADR 0009 |
+| `go.opentelemetry.io/contrib/instrumentation/runtime` | v0.72.0 | ✅ | Runtime metrics are started with an explicit MeterProvider; `otel.GetMeterProvider()` is read only as the unset-option default. No OTel provider globals are set. | Used by `internal/metrics` |
+| `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | v0.72.0 | ✅ | Reads globals as fallback only; safe when `WithTracerProvider`, `WithMeterProvider`, and `WithPropagators` are supplied. | See ADR 0009 |
 | `github.com/grafana/pyroscope-go` | v1.3.0 | ✅ | Does not import OTel or mutate OTel globals. It does claim Go `runtime/pprof` process-wide profiler state; ADR 0012 records the narrow exception and singleton guard. | See ADR 0012 |
 | `github.com/grafana/otel-profiling-go` | v0.5.1 | ✅ | Wraps an explicit `trace.TracerProvider`; does not set OTel globals. It labels pprof samples and annotates root spans with `pyroscope.profile.id`. | See ADR 0012 |
-| `go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin` | v0.71.0 | ✅ | Reads globals as fallback only; safe when `WithTracerProvider`, `WithMeterProvider`, and `WithPropagators` are supplied. | See ADR 0010 |
+| `go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin` | v0.72.0 | ✅ | Reads globals as fallback only; safe when `WithTracerProvider`, `WithMeterProvider`, and `WithPropagators` are supplied. | See ADR 0010 |
 | `github.com/gin-gonic/gin` | v1.12.0 | ✅ | Pure HTTP framework; no OpenTelemetry provider globals. | See ADR 0010 |
 | `github.com/go-resty/resty/v2` | v2.17.2 | ✅ | Pure HTTP client; does not import OpenTelemetry or mutate provider globals. The SDK-owned `resty` wrapper wires providers explicitly. | See ADR 0011 |
 | `github.com/minio/minio-go/v7` | v7.2.0 | ✅ | Pure S3 client; does not import OpenTelemetry or mutate provider globals. The SDK-owned `minio` wrapper wires providers explicitly and only uses the public `Options.Transport` seam. | See ADR 0018 |
@@ -198,7 +214,8 @@ in the same PR as the version change.
 > Reviewer confirms: no new call path causes a function in the
 > [Decision](#decision) table (`otel.SetTracerProvider`,
 > `otel.SetTextMapPropagator`, `otel.SetMeterProvider`,
-> `otel.SetErrorHandler`, `otel.SetLogger`, `global.SetLoggerProvider`) to
+> `otel.SetLoggerProvider`, `otel.SetErrorHandler`, `otel.SetLogger`,
+> `global.SetLoggerProvider`) to
 > execute, directly or through any imported dependency.
 
 > Reviewer confirms: new instrumentation packages are T2 by default, or their

@@ -547,3 +547,18 @@ types is semconv's and is not re-tested here. Row 4 also asserts
 `error.type` stays off the request-duration metric under the SDK's
 default HTTP view, whose allow-list keeps it off whatever a later
 `otelgin` records.
+
+### Note (2026-12-09) — otelgin v0.72.0 records `error.type` on its metrics
+
+`otelgin` v0.72.0 records the `error.type` it sets on the span on its three
+server metrics as well — `http.server.request.duration`,
+`http.server.request.body.size` and `http.server.response.body.size` — and
+sets it, with span status Error, when the client disconnects before the
+handler pushes an error. The 2026-10-20 note's "on the span only" describes
+v0.71.0. Decision 2 keeps gin error classes off metric labels for
+cardinality, and `error.type` carries one value per Go error type a service
+pushes, so the SDK keeps it off: the request-duration allow-list already
+dropped it, and the SDK's default views now drop it from the two body-size
+histograms too (a deny filter on that key alone, so their other labels are
+unchanged). In what the SDK exports, `error.type` stays a span attribute.
+
