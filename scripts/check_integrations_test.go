@@ -108,15 +108,22 @@ func f() {
 	api.SetErrorHandler(nil)
 }
 `,
+		// Both packages declare SetLoggerProvider since v1.47.0, so a file
+		// that dot-imports both does not compile; each gets its own file.
 		"dot.go": `package x
 
-import (
-	. "go.opentelemetry.io/otel"
-	. "go.opentelemetry.io/otel/log/global"
-)
+import . "go.opentelemetry.io/otel"
 
 func f() {
 	SetLogger(nil)
+	SetLoggerProvider(nil)
+}
+`,
+		"dotglobal.go": `package x
+
+import . "go.opentelemetry.io/otel/log/global"
+
+func f() {
 	SetLoggerProvider(nil)
 }
 `,
@@ -135,8 +142,9 @@ func f() { defer otel.SetTextMapPropagator(nil) }
 	want := []string{
 		"alias.go:9: go.opentelemetry.io/otel/log/global.SetLoggerProvider",
 		"alias.go:10: go.opentelemetry.io/otel.SetErrorHandler",
-		"dot.go:9: go.opentelemetry.io/otel.SetLogger",
-		"dot.go:10: go.opentelemetry.io/otel/log/global.SetLoggerProvider",
+		"dot.go:6: go.opentelemetry.io/otel.SetLogger",
+		"dot.go:7: go.opentelemetry.io/otel.SetLoggerProvider",
+		"dotglobal.go:6: go.opentelemetry.io/otel/log/global.SetLoggerProvider",
 		"plain.go:9: go.opentelemetry.io/otel.SetTracerProvider",
 		"plain.go:10: go.opentelemetry.io/otel/log/global.SetLoggerProvider",
 		"reference.go:5: go.opentelemetry.io/otel.SetMeterProvider",
@@ -256,9 +264,8 @@ func afterBranch(n int) {
 //
 //   - a function of the same name in another package, including a package that
 //     is also called "global" or "otel";
-//   - a setter name that belongs to the other OpenTelemetry package — the logs
-//     global is not in the root package, and the tracer global is not in
-//     log/global;
+//   - a setter name that belongs to the other OpenTelemetry package — the
+//     tracer global is not in log/global;
 //   - a method, a local function and a local variable with a setter's name;
 //   - the getters, which the gate does not cover;
 //   - a comment and a string that mention one;
@@ -291,7 +298,7 @@ import (
 )
 
 func f() {
-	otel.SetLoggerProvider(nil)
+	_ = otel.GetLoggerProvider()
 	global.SetTracerProvider(nil)
 }
 `,

@@ -647,7 +647,8 @@ func WithExemplars(enabled bool) Option {
 }
 
 // WithDisableDefaultViews disables SDK-managed HTTP metric views: their
-// attribute allow-lists and their WithHistogramBuckets boundaries. The
+// attribute allow-lists, their WithHistogramBuckets boundaries, and the
+// filter that keeps error.type off the server body-size histograms. The
 // datastore and RPC views stay, and WithInstrumentHistogramBuckets overrides
 // still apply, an HTTP instrument included.
 func WithDisableDefaultViews() Option {
