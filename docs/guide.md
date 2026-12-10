@@ -897,7 +897,8 @@ so it gets no event. Use `o11ygin.ErrorRecorder()` only in a chain
 without `Middleware` — for example a gin engine served through
 `o11yhttp.NewServerHandler` — where it records each error as an `exception`
 event carrying `gin.error.type` itself. The metric label set remains governed
-by the SDK's HTTP metric views and does not include gin error types. gin's
+by the SDK's HTTP metric views and does not include gin error types or
+`error.type`, which `otelgin` also records on its metrics. gin's
 `http.server.request.duration` histogram participates in the same exemplar and
 route-cardinality behavior described under [Metrics](#metrics).
 

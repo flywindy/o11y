@@ -368,6 +368,53 @@ func scrapeOpenMetrics(ctx context.Context, t *testing.T, addr string) string {
 	return string(body)
 }
 
+// TestInitMeter_BodySizeViewsDropOnlyErrorType pins the default views on the
+// two HTTP server body-size histograms. otelgin v0.72.0 records error.type on
+// them, set from the Go type of a gin error; the views drop that key and only
+// that key, so the series keep every label they exported before the upgrade.
+func TestInitMeter_BodySizeViewsDropOnlyErrorType(t *testing.T) {
+	addr := testutil.FreeAddr(t)
+	cfg := baseConfig(addr)
+	cfg.RuntimeMetrics = false
+
+	mp, closer, err := metrics.InitMeter(context.Background(), cfg)
+	require.NoError(t, err)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = closer(ctx)
+		_ = mp.Shutdown(ctx)
+	}()
+
+	for _, name := range []string{"http.server.request.body.size", "http.server.response.body.size"} {
+		hist, err := mp.Meter("test").Int64Histogram(name, metric.WithUnit("By"))
+		require.NoError(t, err)
+		hist.Record(context.Background(), 128, metric.WithAttributes(
+			semconv.HTTPRequestMethodKey.String("GET"),
+			semconv.HTTPRoute("/orders/{id}"),
+			semconv.HTTPResponseStatusCode(http.StatusInternalServerError),
+			semconv.ServerAddress("svc"),
+			semconv.ErrorTypeKey.String("*errors.errorString"),
+		))
+	}
+
+	body := testutil.ScrapeMetrics(t.Context(), t, addr)
+	for _, family := range []string{"http_server_request_body_size_bytes_count{", "http_server_response_body_size_bytes_count{"} {
+		found := false
+		for _, line := range strings.Split(body, "\n") {
+			if !strings.HasPrefix(line, family) {
+				continue
+			}
+			found = true
+			assert.NotContains(t, line, "error_type", family)
+			assert.Contains(t, line, `http_route="/orders/{id}"`, family)
+			assert.Contains(t, line, `http_response_status_code="500"`, family)
+			assert.Contains(t, line, `server_address="svc"`, family)
+		}
+		assert.True(t, found, "%s not found", family)
+	}
+}
+
 func TestInitMeter_DisableDefaultViewsKeepsHTTPAttributes(t *testing.T) {
 	addr := testutil.FreeAddr(t)
 	cfg := baseConfig(addr)
