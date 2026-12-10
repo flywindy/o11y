@@ -40,15 +40,19 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
 - **OpenTelemetry v1.47** (see Security) changes little output: a gin
   server span whose client disconnected is now marked Error with
   `error.type`, even when the response status is 2xx, so it counts in
-  span-error queries. Metric label sets are unchanged under the SDK's
-  default views. With `WithDisableDefaultViews()`, `otelgin` v0.72.0
-  exports `error.type` on all three server metrics, and `otelhttp`
-  v0.72.0 no longer reads a Labeler stored with
-  `otelhttp.ContextWithLabeler` on outbound requests: client metrics take
-  attributes only from `otelhttp.ContextWithClientLabeler`, so an
-  application that labelled client calls through the server Labeler loses
-  those labels until it switches. (The default client view filters such
-  labels out either way.)
+  span-error queries. Under the SDK's default views, server metric label
+  sets are unchanged unless `WithExtraHTTPServerAttributeKeys` lists
+  `error.type`: `otelgin` v0.72.0 records it on its server metrics, so
+  that key, absent with v0.71.0, now reaches
+  `http.server.request.duration`. With `WithDisableDefaultViews()` it
+  reaches all three server metrics. Separately, `otelhttp` v0.72.0 no
+  longer reads a Labeler stored with `otelhttp.ContextWithLabeler` (or
+  the one an `o11yhttp.NewServerHandler` request context carries) on
+  outbound requests: client metrics take attributes only from
+  `otelhttp.ContextWithClientLabeler`. A client call that inherited
+  labels from the server Labeler loses them until it switches; the
+  default client view keeps keys it allows, such as `http.route`, so
+  this applies with default views too.
 
 ### Changed
 
