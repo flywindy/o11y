@@ -32,11 +32,16 @@ var integrationDirs = []string{"http", "nats", "mongo", "gin", "resty", "redis",
 // are in the root package and are process-wide like the rest, were not listed
 // at all. TestGlobalSettersExist reads each function out of the pinned module
 // so an entry that names nothing fails instead of sitting here unnoticed.
+//
+// Since v1.47.0 the root package also declares SetLoggerProvider, and
+// log/global's is deprecated in its favour; both set the same logger provider,
+// so both are listed.
 var globalSetters = map[string][]string{
 	"go.opentelemetry.io/otel": {
 		"SetTracerProvider",
 		"SetTextMapPropagator",
 		"SetMeterProvider",
+		"SetLoggerProvider",
 		"SetErrorHandler",
 		"SetLogger",
 	},

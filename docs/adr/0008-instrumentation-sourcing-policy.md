@@ -229,7 +229,8 @@ the "Implementation note (as shipped)" under responsibility 3 below:
 
 3. **No direct `otel.SetX` calls in non-test code.**
    No `otel.SetTracerProvider` / `otel.SetTextMapPropagator` /
-   `otel.SetMeterProvider` / `otel.SetErrorHandler` / `otel.SetLogger` call,
+   `otel.SetMeterProvider` / `otel.SetLoggerProvider` /
+   `otel.SetErrorHandler` / `otel.SetLogger` call,
    and no `go.opentelemetry.io/otel/log/global` `SetLoggerProvider` call, may
    appear in any non-test `.go` file under the module root, the root
    `examples/` directory excepted (application code, which ADR 0003 leaves
@@ -237,7 +238,9 @@ the "Implementation note (as shipped)" under responsibility 3 below:
    own code; the list is the table in ADR 0003's Decision section. *(2026-11-15: this item first listed
    `otel.SetLoggerProvider`, a function the root package does not have, and
    omitted `otel.SetErrorHandler` and `otel.SetLogger`; see the amendment in
-   ADR 0003.)*
+   ADR 0003. 2026-12-09: OpenTelemetry Go v1.47.0 added
+   `otel.SetLoggerProvider` to the root package, and the gate lists it; see
+   ADR 0003's 2026-12-09 amendment.)*
 
    **Implementation note (as shipped).** The "open future work" the
    original draft flagged was done in the first cut of the gate: the
