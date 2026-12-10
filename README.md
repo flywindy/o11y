@@ -26,6 +26,8 @@ This project provides a "Context-First" observability layer for Go applications,
   - **MongoDB**: NoSQL database for persistence
   - **Redis / Valkey**: Cache and Redis-protocol data stores
   - **Cassandra**: Wide-column store via `gocql` (SDK-owned observers, [ADR 0019](docs/adr/0019-cassandra-integration.md))
+  - **Elasticsearch**: Search engine via `go-elasticsearch/v8` (first-party tracing plus an SDK-owned duration metric, [ADR 0020](docs/adr/0020-elasticsearch-integration.md))
+  - **MinIO**: S3-compatible object storage via `minio-go/v7` (SDK-owned method wrapper, [ADR 0018](docs/adr/0018-minio-integration.md))
   - **Tempo**: Distributed tracing backend
   - **Loki**: Log aggregation system
   - **Pyroscope**: Continuous profiling backend
@@ -75,7 +77,7 @@ Before running the infrastructure, ensure you have the following installed:
 kind create cluster --config kind-config.yaml
 ```
 
-This configures a control-plane node with an extra port mapping for the OTel Collector (port `4318`).
+This configures a control-plane node with three extra port mappings: `4318` for the OTel Collector's OTLP/HTTP receiver, `4223` for NATS WebSocket, and `4040` for Pyroscope.
 
 ### 2. Deploy Infrastructure
 
@@ -223,7 +225,7 @@ _Metrics:_
 | `WithMaxUniqueRoutes(n)` | `1000` | Cap exported distinct `http.route` values; the SDK's per-stream cardinality limit is derived from it (see `WithCardinalityLimit`) |
 | `WithMaxUniqueCollections(n)` | `200` | Cap exported distinct `db.collection.name` values on the Cassandra and Elasticsearch client metrics, collapsing the overflow to `"other"` under an independent budget per integration. A Cassandra schema is DDL-fixed, so reaching this cap signals a statement shape the SDK's CQL tokenizer mis-read rather than schema growth; Elasticsearch index names often roll by date, so an `"other"` bucket there is the cue to opt the label out. To drop the label entirely instead, pass `cassandra.WithCollectionMetricLabel(false)` to `cassandra.NewSession` or `elasticsearch.WithCollectionMetricLabel(false)` to `elasticsearch.NewClient` |
 | `WithCardinalityLimit(n)` | derived: `max(2000, 4 × MaxUniqueRoutes, 4 × MaxUniqueCollections)` = `4000` | The OTel SDK's per-stream cardinality limit, applied to every instrument including the application's own: a stream holds at most `n` series, `n − 1` distinct attribute sets plus one `otel_metric_overflow="true"` series that absorbs every further set. This is the only guard against an instrument labelled by room id or user id, and the overflow series is the signal to alert on. An override below 4 is raised to 4 so the SDK's own three-series `o11y_export_failures_total` stream never overflows. Raise it only for a service whose `http.server.request.duration` legitimately carries more method × route × status combinations |
-| `WithExtraHTTPServerAttributeKeys(keys ...string)` | `nil` | Promote caller-controlled attribute keys (e.g. `app_name`, `bot_name`) onto the SDK-managed `http.server.request.duration` series. Pair with `o11ygin.WithMetricAttributesFn` / `otelhttp` equivalent to inject the values per request. Cardinality is the caller's responsibility — use enumerable, bounded keyspaces |
+| `WithExtraHTTPServerAttributeKeys(keys ...string)` | `nil` | Promote caller-controlled attribute keys (e.g. `app_name`, `bot_name`) onto the SDK-managed `http.server.request.duration` series. Inject the values per request with `o11ygin.WithMetricAttributesFn` on gin; behind `o11yhttp.NewServerHandler`, add them in the handler to the request's `otelhttp.Labeler` (`otelhttp.LabelerFromContext(r.Context())`), which imports `otelhttp` for that type only; keep building the handler with `o11yhttp.NewServerHandler` so the SDK providers stay wired. `o11yhttp.WithMetricAttributesFn` still works but is deprecated upstream in favor of the Labeler. Cardinality is the caller's responsibility — use enumerable, bounded keyspaces |
 | `WithExemplars(bool)` | `true` | Enable OpenMetrics negotiation on `/metrics` so per-bucket exemplars carry `trace_id` / `span_id` to Grafana / Tempo. Set `false` only as a temporary mitigation when migrating dashboards that hardcode integer histogram boundaries (`le="1"` → `le="1.0"` under OpenMetrics) |
 
 _Logging:_
@@ -248,14 +250,11 @@ _Per-pillar feature toggles (progressive rollout):_
 | `WithLogEnabled(bool)` | `true` | When `false`, write logs to stdout only; no OTLP log provider is started |
 | `WithProfilingEnabled(bool)` | `false` | Opt-in. When `true` **and** `WithProfilingEndpoint` is set, the SDK starts the Pyroscope profiler and installs the trace-to-profile bridge |
 
-> **Migration note (pre-1.0 API change)** — `DefaultLatencyBuckets` is now a
-> function (`o11y.DefaultLatencyBuckets()` returning a fresh copy) rather
-> than a package-level slice variable, so callers cannot accidentally mutate
-> the package defaults. `DefaultMetricsAddr` is now a `const` (was `var`);
-> `SDK.TracerProvider()` now returns `trace.TracerProvider`, and
-> `SDK.MeterProvider()` now returns `metric.MeterProvider`. Use
-> `WithMetricsAddr(":9090")` to override the metrics listener. See
-> `CHANGELOG.md` for the migration recipe.
+> Code written against the pre-0.1.0 API: the changes 0.1.0 made
+> (`DefaultLatencyBuckets()` as a function, `DefaultMetricsAddr` as a `const`,
+> interface return types on `SDK.TracerProvider()` / `SDK.MeterProvider()`)
+> are listed with their migration recipe under `[0.1.0]` in
+> [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Feature Toggles (Progressive Rollout)
 
@@ -381,7 +380,7 @@ metrics pillar is off. See
 
 For everything else — structured logging with trace correlation, user identity
 attributes, trace sampling, continuous profiling, and the NATS / MongoDB /
-Redis / Elasticsearch / HTTP / Resty / MinIO / gin sub-packages — see the
+Redis / Elasticsearch / Cassandra / HTTP / Resty / MinIO / gin sub-packages — see the
 **[Developer Guide](docs/guide.md)**.
 
 ### Background work & context lifecycle
@@ -412,8 +411,9 @@ See [`examples/background`](examples/background) and
 Runnable programs live in [`examples/`](examples/), organized like the
 [Developer Guide](docs/guide.md): the four pillars first (basic spans + logs,
 metrics, profiling), then integrations grouped by semantic-convention domain
-(HTTP: gin, Resty; Databases: MongoDB, Redis; Messaging: NATS Core, JetStream,
-browser WebSocket; Object Storage: MinIO). See
+(HTTP: gin, Resty; Databases: MongoDB, background work with MongoDB, Redis,
+Elasticsearch, Cassandra; Messaging: NATS Core, JetStream, browser WebSocket;
+Object Storage: MinIO). See
 **[`examples/README.md`](examples/README.md)** for the prerequisites
 (port-forwards) and the `go run` command for each one.
 
