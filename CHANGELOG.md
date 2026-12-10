@@ -260,8 +260,11 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
 - Docs: `examples/README.md` said no example passes `WithOTLPEndpoint`, so the
   standard `OTEL_EXPORTER_OTLP_*` variables redirect them all.
   `examples/profiling` passes its own `OTLP_ENDPOINT` variable to
-  `WithOTLPEndpoint` and `WithMetricsOTLPEndpoint`, so those variables have no
-  effect on it; the README now names the exception and the variable to set.
+  `WithOTLPEndpoint` and `WithMetricsOTLPEndpoint`, so those variables do not
+  change where it exports (`Init` still rejects a malformed one); the README
+  now names the exception and the variable to set. The example also treats a
+  blank `OTLP_ENDPOINT` as unset, where it used to fall through to the
+  standard variables.
 
 
 ---

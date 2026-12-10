@@ -89,8 +89,10 @@ view them.
 This example is the exception to the endpoint note at the top: it reads its
 own `OTLP_ENDPOINT` variable and passes it to `WithOTLPEndpoint` and
 `WithMetricsOTLPEndpoint`, so `OTEL_EXPORTER_OTLP_ENDPOINT` (and the
-`_TRACES_` / `_LOGS_` variants) have no effect on it. Set `OTLP_ENDPOINT`
-instead.
+`_TRACES_` / `_LOGS_` variants) do not change where it exports. Set
+`OTLP_ENDPOINT` instead. `Init` still validates those variables when they are
+set, so a malformed one stops the example at startup even with a valid
+`OTLP_ENDPOINT`.
 
 ---
 
