@@ -250,6 +250,21 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
     code does not produce; it now gives the actual `mongo-<host>-<n>` form.
   - Two dead links: the guide's `prometheus.yaml` path and AGENTS.md's
     `kubectl apply -k k8s/infrastructure/base`, which has no kustomization.
+- Docs: local profiling instructions disagreed on where `localhost:4040` goes.
+  On the kind cluster it is a host port mapped to the Pyroscope Service, so a
+  `go run` process sends profiles straight to Pyroscope; only in-cluster
+  workloads go through Alloy. The README, the Developer Guide, the examples
+  README and the `examples/profiling` header comment now say so. The guide's
+  and the example's instruction to port-forward Alloy is removed: it competes
+  for host port 4040, which kind already maps to Pyroscope.
+- Docs: `examples/README.md` said no example passes `WithOTLPEndpoint`, so the
+  standard `OTEL_EXPORTER_OTLP_*` variables redirect them all.
+  `examples/profiling` passes its own `OTLP_ENDPOINT` variable to
+  `WithOTLPEndpoint` and `WithMetricsOTLPEndpoint`, so those variables do not
+  change where it exports (`Init` still rejects a malformed one); the README
+  now names the exception and the variable to set. The example also treats a
+  blank `OTLP_ENDPOINT` as unset, where it used to fall through to the
+  standard variables.
 
 
 ---
