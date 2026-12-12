@@ -192,6 +192,20 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
   - Other constructor errors (both `Addresses` and `CloudID` set, a malformed
     `CloudID`, the nil-provider errors) are unchanged.
 
+- go1.26.12 is now the recommended toolchain. It fixes five standard-library
+  advisories: GO-2026-7037 (excessive allocations in media type parsing),
+  GO-2026-7039 (small multipart field names pinning large
+  `Content-Disposition` headers in memory), GO-2026-7049 (an HTTP/2
+  connection through an HTTPS proxy pooled under the target's authority),
+  GO-2026-7051 (excessive CPU in `net/http` IDNA processing) and
+  GO-2026-7052 (excessive CPU in `httputil.ReverseProxy` forwarding many
+  trailers). CI's govulncheck and the Makefile's tool builds move to it. Any
+  Go 1.26.x still builds against this SDK.
+- `golang.org/x/net` moves from v0.61.0 to v0.64.0, an indirect dependency,
+  for the `x/net` copies of GO-2026-7051 and GO-2026-7052. Its requirements
+  move `golang.org/x/crypto` to v0.60.0, `x/sys` to v0.50.0 and `x/text` to
+  v0.44.0, and `x/text` v0.44.0 moves `x/sync` to v0.25.0.
+
 ### Fixed
 
 - `gin`, `http`: `o11ygin.Middleware`, `o11yhttp.NewServerHandler` and

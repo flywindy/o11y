@@ -21,7 +21,9 @@ env:
   # left support when Go 1.27 shipped on 2026-08-19. go1.26.10 adds the fix
   # for GO-2026-6809 (crypto/x509 distrusts compromised intermediates), and
   # go1.26.11 the one for GO-2026-6859 (net/http MaxBytesReader header race).
-  GOVULNCHECK_GOTOOLCHAIN: go1.26.11
+  # go1.26.12 fixes GO-2026-7037/7039/7049/7051/7052 (net/http, mime/multipart,
+  # net/http/httputil).
+  GOVULNCHECK_GOTOOLCHAIN: go1.26.12
 
 jobs:
   test:
