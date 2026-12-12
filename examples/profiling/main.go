@@ -2,8 +2,8 @@
 //
 // Prerequisites:
 //
-//	# kind-config.yaml already maps localhost:4318 to the OTel Collector.
-//	kubectl port-forward -n infra svc/alloy 4040:4040
+//	# kind-config.yaml already maps localhost:4318 to the OTel Collector and
+//	# localhost:4040 to Pyroscope (straight to Pyroscope, not through Alloy).
 //	kubectl port-forward -n infra svc/grafana 3000:3000
 //	go run examples/profiling/main.go
 //
@@ -19,6 +19,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -99,8 +100,11 @@ func burnCPU(ctx context.Context, duration time.Duration) float64 {
 	return cpuSink
 }
 
+// envOrDefault treats a blank value as unset: the endpoint options trim their
+// argument, so a whitespace-only OTLP_ENDPOINT would otherwise reach them as
+// empty and hand routing back to the OTEL_EXPORTER_OTLP_* variables.
 func envOrDefault(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
 		return value
 	}
 	return fallback

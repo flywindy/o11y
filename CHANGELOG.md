@@ -200,6 +200,20 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
   - Other constructor errors (both `Addresses` and `CloudID` set, a malformed
     `CloudID`, the nil-provider errors) are unchanged.
 
+- go1.26.12 is now the recommended toolchain. It fixes five standard-library
+  advisories: GO-2026-7037 (excessive allocations in media type parsing),
+  GO-2026-7039 (small multipart field names pinning large
+  `Content-Disposition` headers in memory), GO-2026-7049 (an HTTP/2
+  connection through an HTTPS proxy pooled under the target's authority),
+  GO-2026-7051 (excessive CPU in `net/http` IDNA processing) and
+  GO-2026-7052 (excessive CPU in `httputil.ReverseProxy` forwarding many
+  trailers). CI's govulncheck and the Makefile's tool builds move to it. Any
+  Go 1.26.x still builds against this SDK.
+- `golang.org/x/net` moves from v0.61.0 to v0.64.0, an indirect dependency,
+  for the `x/net` copies of GO-2026-7051 and GO-2026-7052. Its requirements
+  move `golang.org/x/crypto` to v0.60.0, `x/sys` to v0.50.0 and `x/text` to
+  v0.44.0, and `x/text` v0.44.0 moves `x/sync` to v0.25.0.
+
 ### Fixed
 
 - `gin`, `http`: `o11ygin.Middleware`, `o11yhttp.NewServerHandler` and
@@ -243,6 +257,36 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
   would otherwise fail the gate in an example. The script gains tests, run by the same
   target and workflow step; ADR 0003's Decision section lists the six, and a
   test keeps that list and the gate's identical.
+- Docs: corrected statements that no longer matched the code.
+  - `docs/guide.md` said single-message JetStream `Consumer.Next` is not
+    wrapped; it is, and returns the receive-span context.
+  - The Developer Guide and the log-provider godoc named the resource
+    attribute `deployment.environment`; the SDK emits
+    `deployment.environment.name`.
+  - The README pointed `o11yhttp` users at a metric-attribute option that
+    otelhttp has deprecated; it now shows the `otelhttp.Labeler` route.
+  - The `nats.Conn` godoc listed `Request` among the methods inherited from
+    the embedded connection, while `Request` and `RequestMsg` are ctx-first
+    overrides, and it left out `Respond` and `JetStream`.
+  - The `mongo.WithPoolName` godoc described a default pool name that the
+    code does not produce; it now gives the actual `mongo-<host>-<n>` form.
+  - Two dead links: the guide's `prometheus.yaml` path and AGENTS.md's
+    `kubectl apply -k k8s/infrastructure/base`, which has no kustomization.
+- Docs: local profiling instructions disagreed on where `localhost:4040` goes.
+  On the kind cluster it is a host port mapped to the Pyroscope Service, so a
+  `go run` process sends profiles straight to Pyroscope; only in-cluster
+  workloads go through Alloy. The README, the Developer Guide, the examples
+  README and the `examples/profiling` header comment now say so. The guide's
+  and the example's instruction to port-forward Alloy is removed: it competes
+  for host port 4040, which kind already maps to Pyroscope.
+- Docs: `examples/README.md` said no example passes `WithOTLPEndpoint`, so the
+  standard `OTEL_EXPORTER_OTLP_*` variables redirect them all.
+  `examples/profiling` passes its own `OTLP_ENDPOINT` variable to
+  `WithOTLPEndpoint` and `WithMetricsOTLPEndpoint`, so those variables do not
+  change where it exports (`Init` still rejects a malformed one); the README
+  now names the exception and the variable to set. The example also treats a
+  blank `OTLP_ENDPOINT` as unset, where it used to fall through to the
+  standard variables.
 
 
 ---
