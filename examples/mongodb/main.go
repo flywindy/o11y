@@ -24,14 +24,16 @@ const (
 	collectionName  = "mongodb_events"
 )
 
+// main only sets the exit status. run has already logged any failure through
+// the SDK logger before Shutdown flushed it; a log written here, after
+// Shutdown, would reach stderr but never OTLP.
 func main() {
 	if err := run(); err != nil {
-		slog.ErrorContext(context.Background(), "MongoDB example failed", slog.Any("error", err))
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run() (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -47,13 +49,23 @@ func run() error {
 		o11y.WithLogLevel(slog.LevelInfo),
 	)
 	if err != nil {
-		return fmt.Errorf("initialize o11y SDK: %w", err)
+		// No SDK yet, so nothing needs flushing: the default logger is the
+		// only place this can go.
+		slog.ErrorContext(ctx, "failed to initialize o11y SDK", slog.Any("error", err))
+		return err
 	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := obs.Shutdown(shutdownCtx); err != nil {
 			obs.Logger.ErrorContext(shutdownCtx, "SDK shutdown error", slog.Any("error", err))
+		}
+	}()
+	// Registered after the Shutdown defer, so it runs first: the failure is
+	// logged while the SDK can still export it.
+	defer func() {
+		if err != nil {
+			obs.Logger.ErrorContext(ctx, "MongoDB example failed", slog.Any("error", err))
 		}
 	}()
 

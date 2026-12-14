@@ -12,6 +12,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -45,7 +46,16 @@ func metricsAddr(ctx context.Context) string {
 	return ":2117"
 }
 
+// main only sets the exit status. run has already logged any failure through
+// the SDK logger before Shutdown flushed it; a log written here, after
+// Shutdown, would reach stderr but never OTLP.
 func main() {
+	if err := run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run() (err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -58,8 +68,10 @@ func main() {
 		o11y.WithMetricsAddr(metricsAddr(ctx)),
 	)
 	if err != nil {
-		slog.Error("failed to initialise o11y SDK", slog.Any("error", err))
-		os.Exit(1)
+		// No SDK yet, so nothing needs flushing: the default logger is the
+		// only place this can go.
+		slog.ErrorContext(ctx, "failed to initialise o11y SDK", slog.Any("error", err))
+		return err
 	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -68,33 +80,34 @@ func main() {
 			slog.Error("SDK shutdown error", slog.Any("error", err))
 		}
 	}()
+	// Registered after the Shutdown defer, so it runs first: the failure is
+	// logged while the SDK can still export it.
+	defer func() {
+		if err != nil {
+			obs.Logger.ErrorContext(ctx, "JetStream fetch worker example failed", slog.Any("error", err))
+		}
+	}()
 
 	logger := obs.Logger
 
 	// 2. Connect to NATS with trace instrumentation wired from the SDK.
 	conn, err := o11ynats.Connect(ctx, natsURL, obs.TracerProvider(), obs.Propagator)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to connect to NATS", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("connect to NATS: %w", err)
 	}
 	defer conn.Drain() //nolint:errcheck
 
 	// 3. Obtain a tracing-aware JetStream interface.
 	js, err := conn.JetStream()
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to create JetStream context", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("create JetStream context: %w", err)
 	}
 
 	// 4. Look up the stream. The publisher is responsible for stream creation;
 	//    this worker only needs a reference to it.
 	stream, err := js.Stream(ctx, streamName)
 	if err != nil {
-		logger.ErrorContext(ctx, "stream not found — start the publisher first",
-			slog.String("stream", streamName),
-			slog.Any("error", err),
-		)
-		os.Exit(1)
+		return fmt.Errorf("look up stream %q (start the publisher first): %w", streamName, err)
 	}
 
 	// 5. Create or update a durable consumer distinct from the subscriber
@@ -105,8 +118,7 @@ func main() {
 		AckPolicy:     jetstream.AckExplicitPolicy,
 	})
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to create consumer", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("create consumer %q: %w", consumerName, err)
 	}
 
 	tracer := obs.Tracer("jetstream-fetch-worker")
@@ -124,7 +136,7 @@ func main() {
 		select {
 		case <-quit:
 			logger.InfoContext(ctx, "shutting down fetch worker")
-			return
+			return nil
 		default:
 		}
 
@@ -136,7 +148,7 @@ func main() {
 		if err != nil {
 			// A persistent error (consumer deleted, auth failure, ...) would
 			// otherwise retry immediately forever, spinning the loop at full
-			// CPU and flooding the logs. ctx is only cancelled by main's
+			// CPU and flooding the logs. ctx is only cancelled by run's
 			// deferred cancel() on return — which happens after this loop has
 			// already exited via one of the <-quit cases — so <-quit, not
 			// ctx.Done(), is what makes this backoff exit promptly on a
@@ -146,7 +158,7 @@ func main() {
 			case <-time.After(fetchErrorBackoff):
 			case <-quit:
 				logger.InfoContext(ctx, "shutting down fetch worker")
-				return
+				return nil
 			}
 			continue
 		}

@@ -287,6 +287,22 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
   now names the exception and the variable to set. The example also treats a
   blank `OTLP_ENDPOINT` as unset, where it used to fall through to the
   standard variables.
+- Examples: a failing example's error log now reaches OTLP, not only the
+  console.
+  Ten examples called `os.Exit(1)` after a successful `Init`, which skips the
+  deferred `Shutdown`, so the buffered error log was never exported. The six
+  examples that already used `run()` logged the error in `main` with the
+  default logger after `Shutdown` had run, so it reached stderr only. All 18
+  (with `gin` and `profiling`, whose only exit was an `Init` failure) now log
+  the failure through `obs.Logger` in a deferred function inside `run()`,
+  registered after the `Shutdown` defer so it runs first, and `main` only sets
+  the exit status. `gin` and `background` now also exit with status 1 when
+  their HTTP server fails to listen; before, `gin` logged it and exited 0, and
+  `background` logged it and kept waiting for a signal.
+- `examples/nats-ws-browser`: the backend's reply span and the browser's
+  publish span set `messaging.operation.type` to `publish`, which semconv
+  v1.39.0 does not define. Both now use `send`. The backend also drops its own
+  NATS header carrier for `o11ynats.Inject` / `o11ynats.Extract`.
 
 
 ---

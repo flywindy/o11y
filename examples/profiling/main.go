@@ -28,10 +28,19 @@ import (
 
 var cpuSink float64
 
+// main only sets the exit status. run has already logged any failure through
+// the SDK logger before Shutdown flushed it; a log written here, after
+// Shutdown, would reach stderr but never OTLP.
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := run(ctx); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) (err error) {
 	otlpEndpoint := envOrDefault("OTLP_ENDPOINT", "http://localhost:4318")
 	profilingEndpoint := envOrDefault("PYROSCOPE_ENDPOINT", "http://localhost:4040")
 
@@ -47,14 +56,23 @@ func main() {
 		o11y.WithLogLevel(slog.LevelInfo),
 	)
 	if err != nil {
+		// No SDK yet, so nothing needs flushing: the default logger is the
+		// only place this can go.
 		slog.ErrorContext(ctx, "failed to initialize o11y SDK", slog.Any("error", err))
-		os.Exit(1)
+		return err
 	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := obs.Shutdown(shutdownCtx); err != nil {
 			obs.Logger.ErrorContext(shutdownCtx, "SDK shutdown error", slog.Any("error", err))
+		}
+	}()
+	// Registered after the Shutdown defer, so it runs first: the failure is
+	// logged while the SDK can still export it.
+	defer func() {
+		if err != nil {
+			obs.Logger.ErrorContext(ctx, "profiling example failed", slog.Any("error", err))
 		}
 	}()
 
@@ -71,7 +89,7 @@ func main() {
 		select {
 		case <-ctx.Done():
 			obs.Logger.InfoContext(ctx, "profiling example stopped")
-			return
+			return nil
 		case <-ticker.C:
 			workCtx, span := tracer.Start(ctx, "cpu-bound-root-work")
 			result := burnCPU(workCtx, 1500*time.Millisecond)
