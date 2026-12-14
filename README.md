@@ -214,6 +214,11 @@ See [Application-Defined Baggage Attributes](docs/guide.md#application-defined-b
 
 _Metrics:_
 
+Application instruments come from `obs.Meter(name)`. The SDK's `/metrics` does
+not serve the default Prometheus registry, and a histogram outside the SDK's
+views needs its own boundaries; see
+[Custom metrics](docs/guide.md#custom-metrics).
+
 | Option | Default | Description |
 |--------|---------|-------------|
 | `WithMetricsOTLPEndpoint(url)` | `""` | Switch metrics to OTLP push (serverless); an `http://` or `https://` URL with a host, trimmed. When unset or blank, Prometheus pull on `:2112` is used; the `OTEL_EXPORTER_OTLP_*ENDPOINT` variables never stand in for it |

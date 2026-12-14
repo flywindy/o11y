@@ -24,10 +24,12 @@ For project setup, the `Init` options reference, and feature toggles, see the
   - [Logging](#logging)
     - [Logging Guidelines](#logging-guidelines)
   - [Metrics](#metrics)
+    - [Custom metrics](#custom-metrics)
   - [Profiling](#profiling)
   - [OTLP endpoint](#otlp-endpoint)
   - [Export failures & OTel diagnostics](#export-failures--otel-diagnostics)
 - [Integrations](#integrations)
+  - [Integration contract](#integration-contract)
   - [HTTP](#http)
     - [net/http server & client](#nethttp-server--client)
     - [gin](#gin)
@@ -472,6 +474,74 @@ for the RPC pair. To reshape one instrument there, pass that integration's
 other view claims — the SDK keeps only the first view that matches an
 instrument, so a second view for an already-viewed name is ignored.
 
+### Custom metrics
+
+Create application instruments from `obs.Meter(name)` (or from
+`obs.MeterProvider()`), never from the OpenTelemetry global provider. Three
+things differ from what a service coming from `prometheus/client_golang` may
+expect.
+
+**The SDK's `/metrics` serves its own registry only.** On the Prometheus pull
+path the SDK registers its exporter with a registry of its own
+(`prometheus.NewRegistry()` in `internal/metrics`), not with
+`prometheus.DefaultRegisterer`. A collector registered on the default registry
+(`prometheus.MustRegister`, `promauto`) does not appear on the SDK's
+`/metrics`. ADR 0002 §2 records the private registry as part of the Zero
+Global State principle; the SDK offers no option to merge the default
+registry in. Record application metrics through `obs.Meter` instead.
+
+**Names change on the Prometheus pull path.** The exporter turns dots into
+underscores, appends the unit unless the name already ends with it and, for
+a counter, `_total`. A unit in braces,
+such as `{order}`, is an annotation and adds nothing:
+
+| Instrument | Unit | On `/metrics` |
+|---|---|---|
+| `orders.processed` (counter) | `{order}` | `orders_processed_total` |
+| `orders.process.duration` (histogram) | `s` | `orders_process_duration_seconds_bucket`, `_sum`, `_count` |
+
+Write queries and alerts against the exported name. With
+`WithMetricsOTLPEndpoint` the SDK exports the instrument name as written, and
+the name that reaches Prometheus depends on how the Collector translates it.
+
+**Give a seconds histogram its own boundaries.** The SDK installs bucket views
+only for the instruments listed under [Histogram boundaries](#metrics). Any
+other histogram gets the OpenTelemetry default boundaries,
+`[0, 5, 10, 25, 50, 75, 100, 250, 500, 750, 1000, 2500, 5000, 7500, 10000]`,
+which are shaped for milliseconds: recorded in seconds, every value below 5s
+falls into one bucket. Advise boundaries when the instrument is created:
+
+```go
+meter := obs.Meter("orders")
+
+processed, err := meter.Int64Counter("orders.processed",
+    metric.WithUnit("{order}"))
+if err != nil {
+    return err
+}
+
+duration, err := meter.Float64Histogram("orders.process.duration",
+    metric.WithUnit("s"),
+    metric.WithExplicitBucketBoundaries(o11y.DefaultLatencyBuckets()...))
+if err != nil {
+    return err
+}
+
+start := time.Now()
+// ... process the order ...
+processed.Add(ctx, 1)
+duration.Record(ctx, time.Since(start).Seconds())
+```
+
+Pass the request's `ctx` when recording: with a sampled span in it, the
+histogram bucket carries an exemplar that links to the trace. To change the
+boundaries without touching the code that creates the instrument,
+`WithInstrumentHistogramBuckets(name, buckets)` overrides them by name, as
+described above. Every application instrument is also subject to the
+per-stream cardinality limit (`WithCardinalityLimit`), so keep its attribute
+values bounded. [`examples/metrics`](../examples/metrics/main.go) records a
+counter and a seconds histogram this way.
+
 ## Profiling
 
 Profiling is opt-in and **doubly gated**: it requires both a non-empty
@@ -767,6 +837,34 @@ domain. Each is a thin facade that wires the upstream instrumentation to the
 SDK-owned TracerProvider, MeterProvider, and Propagator — application code
 should use these facades rather than importing the upstream instrumentation
 directly. Read only the sections for the libraries your service uses.
+
+## Integration contract
+
+Every package below takes its providers from the SDK: pass
+`obs.TracerProvider()`, `obs.MeterProvider()` and `obs.Propagator`, which are
+never nil. No package falls back to the OpenTelemetry global providers or
+propagator, including when an argument is nil (ADR 0003).
+
+**A nil tracer provider or meter provider** is handled by one rule:
+
+| Constructor | A nil provider | Packages |
+|---|---|---|
+| Can return an error | Returns an error | `nats.Connect` / `ConnectWithOptions`, `mongo.Connect` / `Instrument`, `redis.Wrap`, `elasticsearch.NewClient` / `NewTypedClient`, `cassandra.NewSession`, `minio.New` |
+| Cannot return an error | Becomes a no-op provider | `http.NewServerHandler`, `http.NewTransport`, `gin.Middleware`, `resty.Wrap` / `NewClient`, `mongo.NewMonitor` |
+
+`nats` takes no meter provider.
+
+**A nil propagator** is not under that rule, and its handling is not uniform:
+
+- `gin`, `http` and `resty` replace it with an empty propagator, which injects
+  and extracts nothing, so no trace context is sent or read.
+- `nats` uses the propagator and returns an error for nil.
+- `minio.New` and `mongo.Connect` / `Instrument` take a propagator they do not
+  use. `minio` accepts nil; `mongo` returns an error for it.
+- `redis`, `cassandra` and `elasticsearch` take no propagator.
+
+Beyond these two rules the integrations are not yet uniform. The section for
+each package describes its own behavior.
 
 ## HTTP
 
