@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -28,10 +29,19 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// main only sets the exit status. run has already logged any failure through
+// the SDK logger before Shutdown flushed it; a log written here, after
+// Shutdown, would reach stderr but never OTLP.
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := run(ctx); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) (err error) {
 	obs, err := o11y.Init(ctx,
 		o11y.WithServiceName("gin-example"),
 		o11y.WithServiceVersion("0.1.0"),
@@ -47,14 +57,23 @@ func main() {
 		o11y.WithLogLevel(slog.LevelInfo),
 	)
 	if err != nil {
+		// No SDK yet, so nothing needs flushing: the default logger is the
+		// only place this can go.
 		slog.ErrorContext(ctx, "failed to initialize o11y SDK", slog.Any("error", err))
-		os.Exit(1)
+		return err
 	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := obs.Shutdown(shutdownCtx); err != nil {
 			obs.Logger.ErrorContext(shutdownCtx, "SDK shutdown error", slog.Any("error", err))
+		}
+	}()
+	// Registered after the Shutdown defer, so it runs first: the failure is
+	// logged while the SDK can still export it.
+	defer func() {
+		if err != nil {
+			obs.Logger.ErrorContext(ctx, "gin example failed", slog.Any("error", err))
 		}
 	}()
 
@@ -86,18 +105,23 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	serveErr := make(chan error, 1)
 	go func() {
 		obs.Logger.InfoContext(ctx, "gin example listening", slog.String("addr", "http://localhost:8080"))
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			obs.Logger.ErrorContext(ctx, "gin server error", slog.Any("error", err))
-			stop()
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
 		}
 	}()
 
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case err := <-serveErr:
+		return fmt.Errorf("gin server: %w", err)
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		obs.Logger.ErrorContext(shutdownCtx, "gin server shutdown error", slog.Any("error", err))
 	}
+	return nil
 }

@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -15,7 +16,6 @@ import (
 	"github.com/flywindy/o11y"
 	o11ynats "github.com/flywindy/o11y/nats"
 	"github.com/nats-io/nats.go"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	semconv "go.opentelemetry.io/otel/semconv/v1.39.0"
 	"go.opentelemetry.io/otel/trace"
@@ -27,27 +27,6 @@ const (
 	natsURL    = nats.DefaultURL
 )
 
-type natsHeaderCarrier nats.Header
-
-func (c natsHeaderCarrier) Get(key string) string {
-	return nats.Header(c).Get(key)
-}
-
-func (c natsHeaderCarrier) Set(key, value string) {
-	if c == nil {
-		return
-	}
-	nats.Header(c).Set(key, value)
-}
-
-func (c natsHeaderCarrier) Keys() []string {
-	keys := make([]string, 0, len(c))
-	for k := range c {
-		keys = append(keys, k)
-	}
-	return keys
-}
-
 // metricsAddr returns the Prometheus scrape address, overridable via METRICS_ADDR.
 func metricsAddr(ctx context.Context) string {
 	_ = ctx
@@ -57,7 +36,16 @@ func metricsAddr(ctx context.Context) string {
 	return ":2114"
 }
 
+// main only sets the exit status. run has already logged any failure through
+// the SDK logger before Shutdown flushed it; a log written here, after
+// Shutdown, would reach stderr but never OTLP.
 func main() {
+	if err := run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run() (err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -69,8 +57,10 @@ func main() {
 		o11y.WithMetricsAddr(metricsAddr(ctx)),
 	)
 	if err != nil {
+		// No SDK yet, so nothing needs flushing: the default logger is the
+		// only place this can go.
 		slog.ErrorContext(ctx, "failed to initialise o11y SDK", slog.Any("error", err))
-		os.Exit(1)
+		return err
 	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -79,14 +69,20 @@ func main() {
 			slog.ErrorContext(shutdownCtx, "SDK shutdown error", slog.Any("error", err))
 		}
 	}()
+	// Registered after the Shutdown defer, so it runs first: the failure is
+	// logged while the SDK can still export it.
+	defer func() {
+		if err != nil {
+			obs.Logger.ErrorContext(ctx, "nats-ws-browser backend example failed", slog.Any("error", err))
+		}
+	}()
 
 	logger := obs.Logger
 	tracer := obs.Tracer("nats-ws-browser-backend")
 
 	conn, err := o11ynats.Connect(ctx, natsURL, obs.TracerProvider(), obs.Propagator)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to connect to NATS", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("connect to NATS: %w", err)
 	}
 	defer conn.Drain() //nolint:errcheck
 
@@ -97,7 +93,7 @@ func main() {
 		// consumer spans with links. This browser round-trip demo wants a single
 		// Tempo trace tree, so it extracts the browser traceparent directly and
 		// starts the backend work as a child span.
-		msgCtx := obs.Propagator.Extract(context.Background(), natsHeaderCarrier(msg.Header))
+		msgCtx := o11ynats.Extract(context.Background(), obs.Propagator, msg)
 		msgCtx, span := tracer.Start(msgCtx, "process-frontend-event")
 		defer span.End()
 
@@ -119,7 +115,7 @@ func main() {
 			trace.WithAttributes(
 				semconv.MessagingSystemKey.String("nats"),
 				semconv.MessagingDestinationNameKey.String(repSubject),
-				attribute.String(string(semconv.MessagingOperationTypeKey), "publish"),
+				semconv.MessagingOperationTypeSend,
 				semconv.MessagingOperationNameKey.String("publish"),
 			),
 		)
@@ -130,7 +126,7 @@ func main() {
 			Data:    []byte(reply),
 			Header:  nats.Header{},
 		}
-		obs.Propagator.Inject(replyCtx, natsHeaderCarrier(replyMsg.Header))
+		o11ynats.Inject(replyCtx, obs.Propagator, replyMsg)
 
 		if err := conn.NatsConn().PublishMsg(replyMsg); err != nil {
 			replySpan.RecordError(err)
@@ -139,8 +135,7 @@ func main() {
 		}
 	})
 	if err != nil {
-		logger.ErrorContext(ctx, "subscribe failed", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("subscribe: %w", err)
 	}
 
 	logger.InfoContext(ctx, "backend subscriber ready",
@@ -153,4 +148,5 @@ func main() {
 	<-quit
 
 	logger.InfoContext(ctx, "shutting down backend subscriber")
+	return nil
 }

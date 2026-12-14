@@ -36,7 +36,16 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
+// main only sets the exit status. run has already logged any failure through
+// the SDK logger before Shutdown flushed it; a log written here, after
+// Shutdown, would reach stderr but never OTLP.
 func main() {
+	if err := run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run() (err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -54,14 +63,23 @@ func main() {
 		o11y.WithLogLevel(slog.LevelInfo),
 	)
 	if err != nil {
+		// No SDK yet, so nothing needs flushing: the default logger is the
+		// only place this can go.
 		slog.ErrorContext(ctx, "failed to initialize o11y SDK", slog.Any("error", err))
-		os.Exit(1)
+		return err
 	}
 	defer func() {
 		shutdownCtx, c := context.WithTimeout(context.Background(), 5*time.Second)
 		defer c()
 		if err := obs.Shutdown(shutdownCtx); err != nil {
 			obs.Logger.ErrorContext(shutdownCtx, "SDK shutdown error", slog.Any("error", err))
+		}
+	}()
+	// Registered after the Shutdown defer, so it runs first: the failure is
+	// logged while the SDK can still export it.
+	defer func() {
+		if err != nil {
+			obs.Logger.ErrorContext(ctx, "metrics example failed", slog.Any("error", err))
 		}
 	}()
 
@@ -98,8 +116,7 @@ func main() {
 	// curl call it.
 	ln, err := net.Listen("tcp", "localhost:8080")
 	if err != nil {
-		obs.Logger.ErrorContext(ctx, "failed to listen", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("listen on localhost:8080: %w", err)
 	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
@@ -125,7 +142,7 @@ func main() {
 			shutdownCtx, c := context.WithTimeout(context.Background(), 5*time.Second)
 			defer c()
 			_ = srv.Shutdown(shutdownCtx)
-			return
+			return nil
 
 		case <-ticker.C:
 			// Each synthetic request runs inside its own span so the histogram

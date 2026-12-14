@@ -61,7 +61,8 @@ function publish() {
     attributes: {
       'messaging.system': 'nats',
       'messaging.destination.name': PUB_SUBJECT,
-      'messaging.operation.type': 'publish',
+      // semconv v1.39.0 defines no "publish" type; a producer send is "send".
+      'messaging.operation.type': 'send',
       'messaging.operation.name': 'publish',
     },
   });
