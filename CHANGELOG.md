@@ -54,6 +54,23 @@ Nothing changes for a service that passes `obs.TracerProvider()`,
   default client view keeps keys it allows, such as `http.route`, so
   this applies with default views too.
 
+### Added
+
+- **Docs**: the Developer Guide has an "Integration contract" section with the
+  rules every integration package shares: providers come from the SDK and
+  never from the OpenTelemetry globals; a nil tracer or meter provider is
+  rejected by a constructor that can return an error and becomes a no-op in
+  one that cannot; and how each package treats a nil propagator, which is not
+  uniform. It also has a "Custom metrics" section, linked from the README:
+  the SDK's `/metrics` serves a private registry, so collectors registered on
+  the default Prometheus registry do not appear there; the Prometheus pull
+  path renames instruments (`orders.processed` becomes
+  `orders_processed_total`, a seconds histogram gains `_seconds`); and a
+  histogram outside the SDK's views gets the OpenTelemetry default
+  boundaries, shaped for milliseconds, unless it advises its own.
+  `examples/metrics` now records a counter and a seconds histogram with
+  explicit boundaries.
+
 ### Changed
 
 - ADR 0003 gate (`make adr-check`): it now also rejects

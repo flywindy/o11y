@@ -69,6 +69,7 @@ Open Grafana at `http://localhost:3000` and navigate to:
 - **Explore → Tempo** — producer and consumer spans linked across services
 - **Explore → Loki** — structured log entries with correlated `traceId` and `spanId`
 - **Explore → Prometheus** — `http_server_request_duration_seconds`; click an exemplar dot to jump to the linked trace in Tempo
+- **Explore → Prometheus** — the example's own instruments, created with `obs.Meter`: the counter `example.synthetic.requests` and the seconds histogram `example.synthetic.round_trip.duration`, which advises its own bucket boundaries. They are pushed under those names; search for them as the Collector's translation renders them (with default suffix handling, `example_synthetic_requests_total` and `example_synthetic_round_trip_duration_seconds`). See [Custom metrics](../docs/guide.md#custom-metrics)
 - **Dashboards → Observability → Metrics Correlation** — HTTP latency metrics with a data link that opens the matching `metrics-example` logs in Loki
 
 ## Profiling

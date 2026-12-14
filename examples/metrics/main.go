@@ -33,6 +33,7 @@ import (
 
 	"github.com/flywindy/o11y"
 	o11yhttp "github.com/flywindy/o11y/http"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 )
 
@@ -102,6 +103,33 @@ func run() (err error) {
 	})
 
 	tracer := obs.Tracer("metrics-example")
+
+	// Application instruments come from obs.Meter, not the OTel global. This
+	// example pushes them over OTLP under the names written here; the name that
+	// reaches Prometheus depends on the Collector's translation. On the SDK's
+	// own Prometheus pull path they would be example_synthetic_requests_total
+	// and example_synthetic_round_trip_duration_seconds; see "Custom metrics"
+	// in docs/guide.md.
+	meter := obs.Meter("metrics-example")
+	sent, err := meter.Int64Counter("example.synthetic.requests",
+		metric.WithDescription("Synthetic requests that got a response."),
+		metric.WithUnit("{request}"),
+	)
+	if err != nil {
+		return fmt.Errorf("create request counter: %w", err)
+	}
+	// A histogram the SDK has no view for gets the OTel default boundaries
+	// (0 … 10000), which suit milliseconds: in seconds, every value below 5s
+	// would land in one bucket. Advise seconds-shaped boundaries instead.
+	roundTrip, err := meter.Float64Histogram("example.synthetic.round_trip.duration",
+		metric.WithDescription("Round trip of a synthetic request, as the client sees it."),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(o11y.DefaultLatencyBuckets()...),
+	)
+	if err != nil {
+		return fmt.Errorf("create round-trip histogram: %w", err)
+	}
+
 	handler := o11yhttp.NewServerHandler(
 		mux,
 		obs.TracerProvider(),
@@ -158,10 +186,16 @@ func run() (err error) {
 			}
 
 			obs.Propagator.Inject(reqCtx, propagation.HeaderCarrier(req.Header))
+			start := time.Now()
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
 				obs.Logger.ErrorContext(reqCtx, "request failed", slog.Any("error", err))
 			} else {
+				// Only a completed round trip is a latency sample. Recording
+				// with reqCtx, which holds the sampled span, attaches an
+				// exemplar that links the bucket to this trace.
+				roundTrip.Record(reqCtx, time.Since(start).Seconds())
+				sent.Add(reqCtx, 1)
 				_ = resp.Body.Close()
 				obs.Logger.InfoContext(reqCtx, "request sent",
 					slog.String("path", path),
